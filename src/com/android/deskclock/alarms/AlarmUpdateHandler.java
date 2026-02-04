@@ -121,7 +121,9 @@ public final class AlarmUpdateHandler {
                                 // exactly which minor field changed, so just copy them all.
                                 newInstance.mVibrate = alarm.vibrate;
                                 newInstance.mRingtone = alarm.alert;
+                                newInstance.mRingtones = alarm.alerts;
                                 newInstance.mLabel = alarm.label;
+                                newInstance.mRandom = alarm.random;
                                 // Since we copied the mId of the old instance and the mId is used
                                 // as the primary key in the AlarmInstance table, this will replace
                                 // the existing instance.

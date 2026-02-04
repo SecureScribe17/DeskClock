@@ -20,7 +20,9 @@ import android.app.Dialog;
 import android.app.DialogFragment;
 import android.app.FragmentManager;
 import android.app.LoaderManager;
+import android.content.ClipData;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -55,7 +57,11 @@ import com.android.deskclock.alarms.AlarmUpdateHandler;
 import com.android.deskclock.data.DataModel;
 import com.android.deskclock.provider.Alarm;
 
+import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION;
 import static android.media.RingtoneManager.TYPE_ALARM;
@@ -67,7 +73,7 @@ import static com.android.deskclock.ringtone.RingtoneViewHolder.VIEW_TYPE_CUSTOM
 import static com.android.deskclock.ringtone.RingtoneViewHolder.VIEW_TYPE_SYSTEM_SOUND;
 
 /**
- * This activity presents a set of ringtones from which the user may select one. The set includes:
+ * This activity presents a set of ringtones from which the user may select one or more. The set includes:
  * <ul>
  *     <li>system ringtones from the Android framework</li>
  *     <li>a ringtone representing pure silence</li>
@@ -84,8 +90,18 @@ public class RingtonePickerActivity extends BaseActivity
     /** Key to an extra that identifies the alarm to which the selected ringtone is attached. */
     private static final String EXTRA_ALARM_ID = "extra_alarm_id";
 
-    /** Key to an extra that identifies the selected ringtone. */
+    /**
+     * Key to an extra that identifies a single selected ringtone.
+     * @deprecated Use {@link #EXTRA_RINGTONE_URIS} for multiple ringtones.
+     */
+    @Deprecated
     private static final String EXTRA_RINGTONE_URI = "extra_ringtone_uri";
+
+    /** Key to an extra that identifies the selected ringtones (multiple). */
+    private static final String EXTRA_RINGTONE_URIS = "extra_ringtone_uris";
+
+    /** Key to an extra that enables/disables multi-select mode. */
+    private static final String EXTRA_MULTI_SELECT = "extra_multi_select";
 
     /** Key to an extra that defines the uri representing the default ringtone. */
     private static final String EXTRA_DEFAULT_RINGTONE_URI = "extra_default_ringtone_uri";
@@ -114,10 +130,20 @@ public class RingtonePickerActivity extends BaseActivity
     /** The uri of the default ringtone. */
     private Uri mDefaultRingtoneUri;
 
-    /** The uri of the ringtone to select after data is loaded. */
+    /**
+     * The uri of a single selected ringtone (for backward compatibility).
+     * @deprecated Use {@link #mSelectedRingtoneUris} instead.
+     */
+    @Deprecated
     private Uri mSelectedRingtoneUri;
 
-    /** {@code true} indicates the {@link #mSelectedRingtoneUri} must be played after data load. */
+    /** The uris of the selected ringtones (supports multiple). */
+    private ArrayList<Uri> mSelectedRingtoneUris = new ArrayList<>();
+
+    /** Whether multi-select mode is enabled. */
+    private boolean mMultiSelectEnabled = true;
+
+    /** {@code true} indicates the {@link #mSelectedRingtoneUris} must be played after data load. */
     private boolean mIsPlaying;
 
     /** Identifies the alarm to receive the selected ringtone; -1 indicates there is no alarm. */
@@ -128,15 +154,47 @@ public class RingtonePickerActivity extends BaseActivity
 
     /**
      * @return an intent that launches the ringtone picker to edit the ringtone of the given
-     *      {@code alarm}
+     *      {@code alarm} with multi-select enabled
      */
     public static Intent createAlarmRingtonePickerIntent(Context context, Alarm alarm) {
-        return new Intent(context, RingtonePickerActivity.class)
+        return createAlarmRingtonePickerIntent(context, alarm, true /* multiSelect */);
+    }
+
+    /**
+     * @return an intent that launches the ringtone picker to edit the ringtone of the given
+     *      {@code alarm}
+     * @param context the context
+     * @param alarm the alarm to edit
+     * @param multiSelect whether to enable multi-select mode
+     */
+    public static Intent createAlarmRingtonePickerIntent(Context context, Alarm alarm,
+                                                         boolean multiSelect) {
+        Intent intent = new Intent(context, RingtonePickerActivity.class)
                 .putExtra(EXTRA_TITLE, R.string.alarm_sound)
                 .putExtra(EXTRA_ALARM_ID, alarm.id)
-                .putExtra(EXTRA_RINGTONE_URI, alarm.alert)
                 .putExtra(EXTRA_DEFAULT_RINGTONE_URI, RingtoneManager.getDefaultUri(TYPE_ALARM))
-                .putExtra(EXTRA_DEFAULT_RINGTONE_NAME, R.string.default_alarm_ringtone_title);
+                .putExtra(EXTRA_DEFAULT_RINGTONE_NAME, R.string.default_alarm_ringtone_title)
+                .putExtra(EXTRA_MULTI_SELECT, multiSelect);
+
+        if (alarm.alerts != null && !alarm.alerts.isEmpty()) {
+            intent.putParcelableArrayListExtra(EXTRA_RINGTONE_URIS, alarm.alerts);intent.putExtra(EXTRA_RINGTONE_URI, alarm.alerts.get(0));
+        } else if (alarm.alert != null) {
+            ArrayList<Uri> uris = new ArrayList<>();
+            uris.add(alarm.alert);
+            intent.putParcelableArrayListExtra(EXTRA_RINGTONE_URIS, uris);
+            intent.putExtra(EXTRA_RINGTONE_URI, alarm.alert);
+        }
+
+        return intent;
+    }
+
+    /**
+     * @return an intent that launches the ringtone picker with a single ringtone pre-selected
+     * @deprecated Use {@link #createAlarmRingtonePickerIntent(Context, Alarm)} instead.
+     */
+    @Deprecated
+    public static Intent createAlarmRingtonePickerIntentSingle(Context context, Alarm alarm) {
+        return createAlarmRingtonePickerIntent(context, alarm, false /* multiSelect */);
     }
 
     /**
@@ -144,8 +202,14 @@ public class RingtonePickerActivity extends BaseActivity
      */
     public static Intent createTimerRingtonePickerIntent(Context context) {
         final DataModel dataModel = DataModel.getDataModel();
+
+        ArrayList<Uri> timerRingtones = new ArrayList<>();
+        timerRingtones.add(dataModel.getTimerRingtoneUri());
+
         return new Intent(context, RingtonePickerActivity.class)
                 .putExtra(EXTRA_TITLE, R.string.timer_sound)
+                .putExtra(EXTRA_MULTI_SELECT, false)
+                .putParcelableArrayListExtra(EXTRA_RINGTONE_URIS, timerRingtones)
                 .putExtra(EXTRA_RINGTONE_URI, dataModel.getTimerRingtoneUri())
                 .putExtra(EXTRA_DEFAULT_RINGTONE_URI, dataModel.getDefaultTimerRingtoneUri())
                 .putExtra(EXTRA_DEFAULT_RINGTONE_NAME, R.string.default_timer_ringtone_title);
@@ -165,13 +229,33 @@ public class RingtonePickerActivity extends BaseActivity
         final Context context = getApplicationContext();
         final Intent intent = getIntent();
 
+        mMultiSelectEnabled = intent.getBooleanExtra(EXTRA_MULTI_SELECT, true);
+
         if (savedInstanceState != null) {
             mIsPlaying = savedInstanceState.getBoolean(STATE_KEY_PLAYING);
-            mSelectedRingtoneUri = savedInstanceState.getParcelable(EXTRA_RINGTONE_URI);
+            mSelectedRingtoneUris = savedInstanceState.getParcelableArrayList(EXTRA_RINGTONE_URIS);
+            if (mSelectedRingtoneUris == null) {
+                mSelectedRingtoneUris = new ArrayList<>();
+                Uri singleUri = savedInstanceState.getParcelable(EXTRA_RINGTONE_URI);
+                if (singleUri != null) {
+                    mSelectedRingtoneUris.add(singleUri);
+                }
+            }
+            mSelectedRingtoneUri = mSelectedRingtoneUris.isEmpty() ? null : mSelectedRingtoneUris.get(0);
         }
 
-        if (mSelectedRingtoneUri == null) {
-            mSelectedRingtoneUri = intent.getParcelableExtra(EXTRA_RINGTONE_URI);
+        if (mSelectedRingtoneUris == null || mSelectedRingtoneUris.isEmpty()) {
+            ArrayList<Uri> intentUris = intent.getParcelableArrayListExtra(EXTRA_RINGTONE_URIS);
+            if (intentUris != null && !intentUris.isEmpty()) {
+                mSelectedRingtoneUris = new ArrayList<>(intentUris);
+            } else {
+                mSelectedRingtoneUris = new ArrayList<>();
+                Uri singleUri = intent.getParcelableExtra(EXTRA_RINGTONE_URI);
+                if (singleUri != null) {
+                    mSelectedRingtoneUris.add(singleUri);
+                }
+            }
+            mSelectedRingtoneUri = mSelectedRingtoneUris.isEmpty() ? null : mSelectedRingtoneUris.get(0);
         }
 
         mAlarmId = intent.getLongExtra(EXTRA_ALARM_ID, -1);
@@ -225,10 +309,11 @@ public class RingtonePickerActivity extends BaseActivity
         mDropShadowController.stop();
         mDropShadowController = null;
 
-        if (mSelectedRingtoneUri != null) {
+        if (!mSelectedRingtoneUris.isEmpty()) {
             if (mAlarmId != -1) {
                 final Context context = getApplicationContext();
                 final ContentResolver cr = getContentResolver();
+                final ArrayList<Uri> selectedUris = new ArrayList<>(mSelectedRingtoneUris);
 
                 // Start a background task to fetch the alarm whose ringtone must be updated.
                 new AsyncTask<Void, Void, Alarm>() {
@@ -236,23 +321,28 @@ public class RingtonePickerActivity extends BaseActivity
                     protected Alarm doInBackground(Void... parameters) {
                         final Alarm alarm = Alarm.getAlarm(cr, mAlarmId);
                         if (alarm != null) {
-                            alarm.alert = mSelectedRingtoneUri;
+                            alarm.alerts = selectedUris;
+                            alarm.alert = selectedUris.isEmpty() ? null : selectedUris.get(0);
                         }
                         return alarm;
                     }
 
                     @Override
                     protected void onPostExecute(Alarm alarm) {
-                        // Update the default ringtone for future new alarms.
-                        DataModel.getDataModel().setDefaultAlarmRingtoneUri(alarm.alert);
+                        if (alarm != null && !alarm.alerts.isEmpty()) {
+                            // Update the default ringtone for future new alarms.
+                            DataModel.getDataModel().setDefaultAlarmRingtoneUri(alarm.alerts.get(0));
 
-                        // Start a second background task to persist the updated alarm.
-                        new AlarmUpdateHandler(context, null, null)
-                                .asyncUpdateAlarm(alarm, false, true);
+                            // Start a second background task to persist the updated alarm.
+                            new AlarmUpdateHandler(context, null, null)
+                                    .asyncUpdateAlarm(alarm, false, true);
+                        }
                     }
                 }.execute();
             } else {
-                DataModel.getDataModel().setTimerRingtoneUri(mSelectedRingtoneUri);
+                if (!mSelectedRingtoneUris.isEmpty()) {
+                    DataModel.getDataModel().setTimerRingtoneUri(mSelectedRingtoneUris.get(0));
+                }
             }
         }
 
@@ -262,7 +352,7 @@ public class RingtonePickerActivity extends BaseActivity
     @Override
     protected void onStop() {
         if (!isChangingConfigurations()) {
-            stopPlayingRingtone(getSelectedRingtoneHolder(), false);
+            stopCurrentlyPlayingRingtone();
         }
         super.onStop();
     }
@@ -272,7 +362,9 @@ public class RingtonePickerActivity extends BaseActivity
         super.onSaveInstanceState(outState);
 
         outState.putBoolean(STATE_KEY_PLAYING, mIsPlaying);
-        outState.putParcelable(EXTRA_RINGTONE_URI, mSelectedRingtoneUri);
+        outState.putParcelableArrayList(EXTRA_RINGTONE_URIS, mSelectedRingtoneUris);
+        outState.putParcelable(EXTRA_RINGTONE_URI,
+                mSelectedRingtoneUris.isEmpty() ? null : mSelectedRingtoneUris.get(0));
     }
 
     @Override
@@ -300,27 +392,27 @@ public class RingtonePickerActivity extends BaseActivity
 
     @Override
     public void onLoadFinished(Loader<List<ItemAdapter.ItemHolder<Uri>>> loader,
-            List<ItemAdapter.ItemHolder<Uri>> itemHolders) {
+                               List<ItemAdapter.ItemHolder<Uri>> itemHolders) {
         // Update the adapter with fresh data.
         mRingtoneAdapter.setItems(itemHolders);
 
-        // Attempt to select the requested ringtone.
-        final RingtoneHolder toSelect = getRingtoneHolder(mSelectedRingtoneUri);
-        if (toSelect != null) {
-            toSelect.setSelected(true);
-            mSelectedRingtoneUri = toSelect.getUri();
-            toSelect.notifyItemChanged();
-
-            // Start playing the ringtone if indicated.
-            if (mIsPlaying) {
-                startPlayingRingtone(toSelect);
+        // Loop through all selected URIs and select them
+        for (Uri uri : mSelectedRingtoneUris) {
+            final RingtoneHolder toSelect = getRingtoneHolder(uri);
+            if (toSelect != null) {
+                toSelect.setSelected(true);
+                toSelect.notifyItemChanged();
             }
-        } else {
-            // Clear the selection since it does not exist in the data.
-            RingtonePreviewKlaxon.stop(this);
-            mSelectedRingtoneUri = null;
-            mIsPlaying = false;
         }
+
+        // Play first selected ringtone if playing
+        if (mIsPlaying && !mSelectedRingtoneUris.isEmpty()) {
+            final RingtoneHolder firstSelected = getRingtoneHolder(mSelectedRingtoneUris.get(0));
+            if (firstSelected != null) {
+                startPlayingRingtone(firstSelected);
+            }
+        }
+        syncSelectedRingtoneUri();
     }
 
     @Override
@@ -328,12 +420,7 @@ public class RingtonePickerActivity extends BaseActivity
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (resultCode != RESULT_OK) {
-            return;
-        }
-
-        final Uri uri = data == null ? null : data.getData();
-        if (uri == null) {
+        if (resultCode != RESULT_OK || data == null) {
             return;
         }
 
@@ -343,8 +430,23 @@ public class RingtonePickerActivity extends BaseActivity
             return;
         }
 
-        // Start a task to fetch the display name of the audio content and add the custom ringtone.
-        new AddCustomRingtoneTask(uri).execute();
+        // Get all selected URIs and process each one
+        new AddCustomRingtoneTask(getSelectedUris(data)).execute();
+    }
+
+    private List<Uri> getSelectedUris(Intent data) {
+        List<Uri> uris = new ArrayList<>();
+
+        if (data.getClipData() != null) {
+            ClipData clipData = data.getClipData();
+            for (int i = 0; i < clipData.getItemCount(); i++) {
+                uris.add(clipData.getItemAt(i).getUri());
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+
+        return uris;
     }
 
     @Override
@@ -374,9 +476,99 @@ public class RingtonePickerActivity extends BaseActivity
         return null;
     }
 
+    /**
+     * @return the single selected ringtone holder (first one if multiple selected)
+     * @deprecated Use {@link #getSelectedRingtoneHolders()} instead.
+     */
+    @Deprecated
     @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
     RingtoneHolder getSelectedRingtoneHolder() {
-        return getRingtoneHolder(mSelectedRingtoneUri);
+        return mSelectedRingtoneUris.isEmpty() ? null : getRingtoneHolder(mSelectedRingtoneUris.get(0));
+    }
+
+    /**
+     * @return all selected ringtone holders
+     */
+    @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
+    List<RingtoneHolder> getSelectedRingtoneHolders() {
+        List<RingtoneHolder> selectedHolders = new ArrayList<>();
+        for (Uri uri : mSelectedRingtoneUris) {
+            RingtoneHolder holder = getRingtoneHolder(uri);
+            if (holder != null) {
+                selectedHolders.add(holder);
+            }
+        }
+        return selectedHolders;
+    }
+
+    /**
+     * Syncs the deprecated mSelectedRingtoneUri field with mSelectedRingtoneUris list.
+     */
+    private void syncSelectedRingtoneUri() {
+        mSelectedRingtoneUri = mSelectedRingtoneUris.isEmpty() ? null : mSelectedRingtoneUris.get(0);
+    }
+
+    /**
+     * Toggles selection of the ringtone (for multi-select mode).
+     *
+     * @param ringtone the ringtone to toggle
+     */
+    private void toggleRingtoneSelection(RingtoneHolder ringtone) {
+        if (ringtone.isSelected()) {
+            // Deselect
+            ringtone.setSelected(false);
+            mSelectedRingtoneUris.remove(ringtone.getUri());
+            stopPlayingRingtone(ringtone, false);
+        } else {
+            // Select
+            ringtone.setSelected(true);
+            mSelectedRingtoneUris.add(ringtone.getUri());
+            startPlayingRingtone(ringtone);
+        }
+        ringtone.notifyItemChanged();
+        syncSelectedRingtoneUri();
+    }
+
+    /**
+     * Selects a single ringtone (for single-select mode).
+     * Deselects any previously selected ringtones.
+     *
+     * @param ringtone the ringtone to select
+     */
+    private void selectSingleRingtone(RingtoneHolder ringtone) {
+        // Deselect all currently selected
+        for (RingtoneHolder holder : getSelectedRingtoneHolders()) {
+            if (holder != ringtone) {
+                holder.setSelected(false);
+                holder.notifyItemChanged();
+            }
+        }
+        mSelectedRingtoneUris.clear();
+
+        // Select the new one
+        ringtone.setSelected(true);
+        mSelectedRingtoneUris.add(ringtone.getUri());
+        ringtone.notifyItemChanged();
+
+        startPlayingRingtone(ringtone);
+        syncSelectedRingtoneUri();
+    }
+
+    /**
+     * Stops any currently playing ringtone.
+     */
+    private void stopCurrentlyPlayingRingtone() {
+        for (ItemAdapter.ItemHolder<Uri> itemHolder : mRingtoneAdapter.getItems()) {
+            if (itemHolder instanceof RingtoneHolder) {
+                final RingtoneHolder ringtoneHolder = (RingtoneHolder) itemHolder;
+                if (ringtoneHolder.isPlaying()) {
+                    RingtonePreviewKlaxon.stop(this);
+                    ringtoneHolder.setPlaying(false);
+                    ringtoneHolder.notifyItemChanged();
+                }
+            }
+        }
+        mIsPlaying = false;
     }
 
     /**
@@ -385,14 +577,12 @@ public class RingtonePickerActivity extends BaseActivity
      * @param ringtone the ringtone to be played
      */
     private void startPlayingRingtone(RingtoneHolder ringtone) {
+        stopCurrentlyPlayingRingtone();
+
         if (!ringtone.isPlaying() && !ringtone.isSilent()) {
             RingtonePreviewKlaxon.start(getApplicationContext(), ringtone.getUri());
             ringtone.setPlaying(true);
             mIsPlaying = true;
-        }
-        if (!ringtone.isSelected()) {
-            ringtone.setSelected(true);
-            mSelectedRingtoneUri = ringtone.getUri();
         }
         ringtone.notifyItemChanged();
     }
@@ -414,7 +604,8 @@ public class RingtonePickerActivity extends BaseActivity
         }
         if (deselect && ringtone.isSelected()) {
             ringtone.setSelected(false);
-            mSelectedRingtoneUri = null;
+            mSelectedRingtoneUris.remove(ringtone.getUri());
+            syncSelectedRingtoneUri();
         }
         ringtone.notifyItemChanged();
     }
@@ -489,28 +680,33 @@ public class RingtonePickerActivity extends BaseActivity
         public void onItemClicked(ItemAdapter.ItemViewHolder<?> viewHolder, int id) {
             switch (id) {
                 case AddCustomRingtoneViewHolder.CLICK_ADD_NEW:
-                    stopPlayingRingtone(getSelectedRingtoneHolder(), false);
+                    stopCurrentlyPlayingRingtone();
                     startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                             .addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                             .addCategory(Intent.CATEGORY_OPENABLE)
+                            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                             .setType("audio/*"), 0);
                     break;
 
                 case RingtoneViewHolder.CLICK_NORMAL:
-                    final RingtoneHolder oldSelection = getSelectedRingtoneHolder();
-                    final RingtoneHolder newSelection = (RingtoneHolder) viewHolder.getItemHolder();
+                    final RingtoneHolder clickedRingtone = (RingtoneHolder) viewHolder.getItemHolder();
 
-                    // Tapping the existing selection toggles playback of the ringtone.
-                    if (oldSelection == newSelection) {
-                        if (newSelection.isPlaying()) {
-                            stopPlayingRingtone(newSelection, false);
-                        } else {
-                            startPlayingRingtone(newSelection);
-                        }
+                    if (mMultiSelectEnabled) {
+                        toggleRingtoneSelection(clickedRingtone);
                     } else {
-                        // Tapping a new selection changes the selection and playback.
-                        stopPlayingRingtone(oldSelection, true);
-                        startPlayingRingtone(newSelection);
+                        final RingtoneHolder oldSelection = getSelectedRingtoneHolder();
+
+                        if (oldSelection == clickedRingtone) {
+                            // Tapping the existing selection toggles playback
+                            if (clickedRingtone.isPlaying()) {
+                                stopPlayingRingtone(clickedRingtone, false);
+                            } else {
+                                startPlayingRingtone(clickedRingtone);
+                            }
+                        } else {
+                            // Tapping a new selection changes the selection and playback
+                            selectSingleRingtone(clickedRingtone);
+                        }
                     }
                     break;
 
@@ -530,59 +726,75 @@ public class RingtonePickerActivity extends BaseActivity
      * This task locates a displayable string in the background that is fit for use as the title of
      * the audio content. It adds a custom ringtone using the uri and title on the main thread.
      */
-    private final class AddCustomRingtoneTask extends AsyncTask<Void, Void, String> {
+    private final class AddCustomRingtoneTask extends AsyncTask<Void, Void, ContentValues> {
 
-        private final Uri mUri;
+        private final List<Uri> mUris;
         private final Context mContext;
 
-        private AddCustomRingtoneTask(Uri uri) {
-            mUri = uri;
+        private AddCustomRingtoneTask(List<Uri> uris) {
+            mUris = uris;
             mContext = getApplicationContext();
         }
 
         @Override
-        protected String doInBackground(Void... voids) {
+        protected ContentValues doInBackground(Void... voids) {
             final ContentResolver contentResolver = mContext.getContentResolver();
+            ContentValues values = new ContentValues();
+            for(Uri uri: mUris) {
+                // Take the long-term permission to read (playback) the audio at the uri.
+                contentResolver.takePersistableUriPermission(uri, FLAG_GRANT_READ_URI_PERMISSION);
 
-            // Take the long-term permission to read (playback) the audio at the uri.
-            contentResolver.takePersistableUriPermission(mUri, FLAG_GRANT_READ_URI_PERMISSION);
-
-            try (Cursor cursor = contentResolver.query(mUri, null, null, null, null)) {
-                if (cursor != null && cursor.moveToFirst()) {
-                    // If the file was a media file, return its title.
-                    final int titleIndex = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE);
-                    if (titleIndex != -1) {
-                        return cursor.getString(titleIndex);
-                    }
-
-                    // If the file was a simple openable, return its display name.
-                    final int displayNameIndex = cursor.getColumnIndex(DISPLAY_NAME);
-                    if (displayNameIndex != -1) {
-                        String title = cursor.getString(displayNameIndex);
-                        final int dotIndex = title.lastIndexOf(".");
-                        if (dotIndex > 0) {
-                            title = title.substring(0, dotIndex);
+                try (Cursor cursor = contentResolver.query(uri, null, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        // If the file was a media file, return its title.
+                        final int titleIndex = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE);
+                        if (titleIndex != -1) {
+                            values.put(uri.toString(), cursor.getString(titleIndex));
+                            continue;
                         }
-                        return title;
+
+                        // If the file was a simple openable, return its display name.
+                        final int displayNameIndex = cursor.getColumnIndex(DISPLAY_NAME);
+                        if (displayNameIndex != -1) {
+                            String title = cursor.getString(displayNameIndex);
+                            final int dotIndex = title.lastIndexOf(".");
+                            if (dotIndex > 0) {
+                                title = title.substring(0, dotIndex);
+                            }
+                            values.put(uri.toString(), title);
+                            continue;
+                        }
+                    } else {
+                        LogUtils.e("No ringtone for uri: %s", uri);
                     }
-                } else {
-                    LogUtils.e("No ringtone for uri: %s", mUri);
+                } catch (Exception e) {
+                    LogUtils.e("Unable to locate title for custom ringtone: " + uri, e);
                 }
-            } catch (Exception e) {
-                LogUtils.e("Unable to locate title for custom ringtone: " + mUri, e);
+
+                values.put(uri.toString(), mContext.getString(R.string.unknown_ringtone_title));
             }
 
-            return mContext.getString(R.string.unknown_ringtone_title);
+            return values;
         }
 
         @Override
-        protected void onPostExecute(String title) {
-            // Add the new custom ringtone to the data model.
-            DataModel.getDataModel().addCustomRingtone(mUri, title);
+        protected void onPostExecute(ContentValues values) {
+            Set<Map.Entry<String, Object>> s=values.valueSet();
+            Iterator itr = s.iterator();
 
-            // When the loader completes, it must play the new ringtone.
-            mSelectedRingtoneUri = mUri;
-            mIsPlaying = true;
+
+            while(itr.hasNext()) {
+                Map.Entry<String, Object> me = (Map.Entry<String, Object>) itr.next();
+                String uri = me.getKey();
+                String title = me.getValue().toString();
+
+                // Add the new custom ringtone to the data model.
+                DataModel.getDataModel().addCustomRingtone(Uri.parse(uri), title);
+
+                // Add to list instead of replacing single value
+                mSelectedRingtoneUris.add(Uri.parse(uri));
+                syncSelectedRingtoneUri();
+            }
 
             // Reload the data to reflect the change in the UI.
             getLoaderManager().restartLoader(0 /* id */, null /* args */,
@@ -610,12 +822,30 @@ public class RingtonePickerActivity extends BaseActivity
         protected Void doInBackground(Void... voids) {
             mSystemDefaultRingtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
 
-            // Update all alarms that use the custom ringtone to use the system default.
+            // Update all alarms that have this ringtone in their list
             final ContentResolver cr = getContentResolver();
             final List<Alarm> alarms = Alarm.getAlarms(cr, null);
             for (Alarm alarm : alarms) {
-                if (mRemoveUri.equals(alarm.alert)) {
+                boolean needsUpdate = false;
+
+                if (alarm.alerts != null && alarm.alerts.contains(mRemoveUri)) {
+                    alarm.alerts.remove(mRemoveUri);
+                    needsUpdate = true;
+                    if (alarm.alerts.isEmpty()) {
+                        alarm.alerts.add(mSystemDefaultRingtoneUri);
+                    }
+                    alarm.alert = alarm.alerts.isEmpty() ? null : alarm.alerts.get(0);
+                } else if (mRemoveUri.equals(alarm.alert)) {
                     alarm.alert = mSystemDefaultRingtoneUri;
+                    if (alarm.alerts == null) {
+                        alarm.alerts = new ArrayList<>();
+                    }
+                    alarm.alerts.clear();
+                    alarm.alerts.add(mSystemDefaultRingtoneUri);
+                    needsUpdate = true;
+                }
+
+                if (needsUpdate) {
                     // Start a second background task to persist the updated alarm.
                     new AlarmUpdateHandler(RingtonePickerActivity.this, null, null)
                             .asyncUpdateAlarm(alarm, false, true);
@@ -659,12 +889,18 @@ public class RingtonePickerActivity extends BaseActivity
             // If the ringtone to remove is also the selected ringtone, adjust the selection.
             if (toRemove.isSelected()) {
                 stopPlayingRingtone(toRemove, false);
-                final RingtoneHolder defaultRingtone = getRingtoneHolder(mDefaultRingtoneUri);
-                if (defaultRingtone != null) {
-                    defaultRingtone.setSelected(true);
-                    mSelectedRingtoneUri = defaultRingtone.getUri();
-                    defaultRingtone.notifyItemChanged();
+                mSelectedRingtoneUris.remove(mRemoveUri);
+
+                if (mSelectedRingtoneUris.isEmpty()) {
+                    final RingtoneHolder defaultRingtone = getRingtoneHolder(mDefaultRingtoneUri);
+                    if (defaultRingtone != null) {
+                        defaultRingtone.setSelected(true);
+                        mSelectedRingtoneUris.add(defaultRingtone.getUri());
+                        defaultRingtone.notifyItemChanged();
+                    }
                 }
+
+                syncSelectedRingtoneUri();
             }
 
             // Remove the ringtone from the adapter.

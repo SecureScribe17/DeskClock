@@ -105,6 +105,19 @@
         app:layout_column="5"
         app:layout_columnSpan="3"
         app:layout_gravity="center_vertical"
+        app:layout_row="1" />
+
+    <CheckBox
+        android:id="@+id/random_onoff"
+        style="@style/body"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/touch_target_min_size"
+        android:paddingEnd="@dimen/checkbox_start_padding"
+        android:paddingStart="@dimen/checkbox_start_padding"
+        android:text="@string/alarm_random"
+        app:layout_column="5"
+        app:layout_columnSpan="3"
+        app:layout_gravity="center_vertical"
         app:layout_row="3" />
 
     <TextView

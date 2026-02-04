@@ -30,6 +30,7 @@ import com.android.deskclock.R;
 import com.android.deskclock.alarms.AlarmStateManager;
 import com.android.deskclock.data.DataModel;
 
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.LinkedList;
 import java.util.List;
@@ -55,6 +56,9 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
      */
     public static final long INVALID_ID = -1;
 
+
+    private static final String RINGTONE_SEPARATOR = "\10";
+
     private static final String[] QUERY_COLUMNS = {
             _ID,
             YEAR,
@@ -66,7 +70,9 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
             VIBRATE,
             RINGTONE,
             ALARM_ID,
-            ALARM_STATE
+            ALARM_STATE,
+            RANDOM,
+            SNOOZED
     };
 
     /**
@@ -84,8 +90,10 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
     private static final int RINGTONE_INDEX = 8;
     private static final int ALARM_ID_INDEX = 9;
     private static final int ALARM_STATE_INDEX = 10;
+    private static final int RANDOM_INDEX = 11;
+    private static final int SNOOZED_INDEX = 12;
 
-    private static final int COLUMN_COUNT = ALARM_STATE_INDEX + 1;
+    private static final int COLUMN_COUNT = SNOOZED_INDEX + 1;
 
     public static ContentValues createContentValues(AlarmInstance instance) {
         ContentValues values = new ContentValues(COLUMN_COUNT);
@@ -100,16 +108,53 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
         values.put(MINUTES, instance.mMinute);
         values.put(LABEL, instance.mLabel);
         values.put(VIBRATE, instance.mVibrate ? 1 : 0);
-        if (instance.mRingtone == null) {
+
+        if (instance.mRingtones == null || instance.mRingtones.isEmpty()) {
             // We want to put null in the database, so we'll be able
             // to pick up on changes to the default alarm
             values.putNull(RINGTONE);
         } else {
-            values.put(RINGTONE, instance.mRingtone.toString());
+            values.put(RINGTONE, uriListToString(instance.mRingtones));
         }
+
         values.put(ALARM_ID, instance.mAlarmId);
         values.put(ALARM_STATE, instance.mAlarmState);
+        values.put(RANDOM, instance.mRandom ? 1 : 0);
+        values.put(SNOOZED, instance.mSnoozed);
         return values;
+    }
+
+    private static String uriListToString(List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) {
+            return null;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < uris.size(); i++) {
+            if (i > 0) {
+                sb.append(RINGTONE_SEPARATOR);
+            }
+            sb.append(uris.get(i).toString());
+        }
+        return sb.toString();
+    }
+
+
+    private static ArrayList<Uri> stringToUriList(String uriString) {
+        ArrayList<Uri> uris = new ArrayList<>();
+
+        if (uriString == null || uriString.isEmpty()) {
+            return uris;
+        }
+
+        String[] parts = uriString.split(RINGTONE_SEPARATOR);
+        for (String part : parts) {
+            if (!part.isEmpty()) {
+                uris.add(Uri.parse(part));
+            }
+        }
+
+        return uris;
     }
 
     public static Intent createIntent(String action, long instanceId) {
@@ -292,7 +337,11 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
     public int mMinute;
     public String mLabel;
     public boolean mVibrate;
+    public boolean mRandom;
+    public int mSnoozed;
     public Uri mRingtone;
+
+    public ArrayList<Uri> mRingtones = new ArrayList<>();
     public Long mAlarmId;
     public int mAlarmState;
 
@@ -306,22 +355,27 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
         setAlarmTime(calendar);
         mLabel = "";
         mVibrate = false;
+        mRandom = false;
         mRingtone = null;
+        mRingtones = new ArrayList<>();
         mAlarmState = SILENT_STATE;
+        mSnoozed = 0;
     }
 
     public AlarmInstance(AlarmInstance instance) {
-         this.mId = instance.mId;
-         this.mYear = instance.mYear;
-         this.mMonth = instance.mMonth;
-         this.mDay = instance.mDay;
-         this.mHour = instance.mHour;
-         this.mMinute = instance.mMinute;
-         this.mLabel = instance.mLabel;
-         this.mVibrate = instance.mVibrate;
-         this.mRingtone = instance.mRingtone;
-         this.mAlarmId = instance.mAlarmId;
-         this.mAlarmState = instance.mAlarmState;
+        this.mId = instance.mId;
+        this.mYear = instance.mYear;
+        this.mMonth = instance.mMonth;
+        this.mDay = instance.mDay;
+        this.mHour = instance.mHour;
+        this.mMinute = instance.mMinute;
+        this.mLabel = instance.mLabel;
+        this.mVibrate = instance.mVibrate;
+        this.mRandom = instance.mRandom;
+        this.mRingtone = instance.mRingtone;
+        this.mRingtones = new ArrayList<>(instance.mRingtones);
+        this.mAlarmId = instance.mAlarmId;
+        this.mAlarmState = instance.mAlarmState;
     }
 
     public AlarmInstance(Cursor c, boolean joinedTable) {
@@ -334,6 +388,8 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
             mMinute = c.getInt(Alarm.INSTANCE_MINUTE_INDEX);
             mLabel = c.getString(Alarm.INSTANCE_LABEL_INDEX);
             mVibrate = c.getInt(Alarm.INSTANCE_VIBRATE_INDEX) == 1;
+            mRandom = c.getInt(Alarm.INSTANCE_RANDOM_INDEX) == 1;
+            mSnoozed = c.getInt(Alarm.INSTANCE_SNOOZED_INDEX);
         } else {
             mId = c.getLong(ID_INDEX);
             mYear = c.getInt(YEAR_INDEX);
@@ -343,13 +399,22 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
             mMinute = c.getInt(MINUTES_INDEX);
             mLabel = c.getString(LABEL_INDEX);
             mVibrate = c.getInt(VIBRATE_INDEX) == 1;
+            mRandom = c.getInt(RANDOM_INDEX) == 1;
+            mSnoozed = c.getInt(SNOOZED_INDEX);
         }
+
         if (c.isNull(RINGTONE_INDEX)) {
             // Should we be saving this with the current ringtone or leave it null
             // so it changes when user changes default ringtone?
-            mRingtone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            mRingtones = new ArrayList<>();
+            mRingtones.add(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM));
+            mRingtone = mRingtones.get(0);
         } else {
-            mRingtone = Uri.parse(c.getString(RINGTONE_INDEX));
+            mRingtones = stringToUriList(c.getString(RINGTONE_INDEX));
+            if (mRingtones.isEmpty()) {
+                mRingtones.add(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM));
+            }
+            mRingtone = mRingtones.get(0);
         }
 
         if (!c.isNull(ALARM_ID_INDEX)) {
@@ -468,9 +533,12 @@ public final class AlarmInstance implements ClockContract.InstancesColumns {
                 ", mMinute=" + mMinute +
                 ", mLabel=" + mLabel +
                 ", mVibrate=" + mVibrate +
+                ", mRandom=" + mRandom +
                 ", mRingtone=" + mRingtone +
+                ", mRingtones=" + mRingtones +
                 ", mAlarmId=" + mAlarmId +
                 ", mAlarmState=" + mAlarmState +
+                ", mSnoozed=" + mSnoozed +
                 '}';
     }
 }

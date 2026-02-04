@@ -42,6 +42,7 @@ import com.android.deskclock.timer.TimerService;
 import com.android.deskclock.uidata.UiDataModel;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Iterator;
@@ -535,6 +536,7 @@ public class HandleApiCalls extends Activity {
         alarm.minutes = intent.getIntExtra(AlarmClock.EXTRA_MINUTES, alarm.minutes);
         alarm.vibrate = intent.getBooleanExtra(AlarmClock.EXTRA_VIBRATE, alarm.vibrate);
         alarm.alert = getAlertFromIntent(intent, alarm.alert);
+        alarm.alerts = new ArrayList<>(Arrays.asList(getAlertFromIntent(intent, alarm.alert)));
         alarm.label = getLabelFromIntent(intent, alarm.label);
         alarm.daysOfWeek = getDaysFromIntent(intent, alarm.daysOfWeek);
     }

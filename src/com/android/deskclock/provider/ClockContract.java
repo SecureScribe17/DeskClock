@@ -69,6 +69,10 @@ public final class ClockContract {
          */
         String VIBRATE = "vibrate";
 
+        String RANDOM = "random";
+
+        String SNOOZED = "snoozed";
+
         /**
          * Alarm label.
          *

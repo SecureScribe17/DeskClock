@@ -19,6 +19,7 @@ package com.android.deskclock.alarms;
 import android.annotation.TargetApi;
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Vibrator;
 
@@ -27,6 +28,8 @@ import com.android.deskclock.LogUtils;
 import com.android.deskclock.Utils;
 import com.android.deskclock.data.DataModel;
 import com.android.deskclock.provider.AlarmInstance;
+
+import java.util.Random;
 
 /**
  * Manages playing alarm ringtones and vibrating the device.
@@ -54,9 +57,18 @@ final class AlarmKlaxon {
         stop(context);
         LogUtils.v("AlarmKlaxon.start()");
 
-        if (!AlarmInstance.NO_RINGTONE_URI.equals(instance.mRingtone)) {
+        Uri ringtoneUri;
+        if(instance.mRandom) {
+            Random random = new Random();
+            int idx = random.nextInt(instance.mRingtones.size());
+            ringtoneUri = instance.mRingtones.get(idx);
+        } else {
+            ringtoneUri = instance.mRingtones.get(instance.mSnoozed % instance.mRingtones.size());
+        }
+
+        if (!AlarmInstance.NO_RINGTONE_URI.equals(ringtoneUri)) {
             final long crescendoDuration = DataModel.getDataModel().getAlarmCrescendoDuration();
-            getAsyncRingtonePlayer(context).play(instance.mRingtone, crescendoDuration);
+            getAsyncRingtonePlayer(context).play(ringtoneUri, crescendoDuration);
         }
 
         if (instance.mVibrate) {

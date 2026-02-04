@@ -32,6 +32,7 @@ import com.android.deskclock.R;
 import com.android.deskclock.data.DataModel;
 import com.android.deskclock.data.Weekdays;
 
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.LinkedList;
 import java.util.List;
@@ -41,6 +42,11 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
      * Alarms start with an invalid id when it hasn't been saved to the database.
      */
     public static final long INVALID_ID = -1;
+
+    /**
+     * Separator used to store multiple ringtone URIs in a single database column.
+     */
+    private static final String RINGTONE_SEPARATOR = "\10";
 
     /**
      * The default sort order for this table
@@ -59,7 +65,8 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
             VIBRATE,
             LABEL,
             RINGTONE,
-            DELETE_AFTER_USE
+            DELETE_AFTER_USE,
+            RANDOM
     };
 
     private static final String[] QUERY_ALARMS_WITH_INSTANCES_COLUMNS = {
@@ -72,6 +79,7 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
             ClockDatabaseHelper.ALARMS_TABLE_NAME + "." + LABEL,
             ClockDatabaseHelper.ALARMS_TABLE_NAME + "." + RINGTONE,
             ClockDatabaseHelper.ALARMS_TABLE_NAME + "." + DELETE_AFTER_USE,
+            ClockDatabaseHelper.ALARMS_TABLE_NAME + "." + RANDOM,
             ClockDatabaseHelper.INSTANCES_TABLE_NAME + "."
                     + ClockContract.InstancesColumns.ALARM_STATE,
             ClockDatabaseHelper.INSTANCES_TABLE_NAME + "." + ClockContract.InstancesColumns._ID,
@@ -81,7 +89,9 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
             ClockDatabaseHelper.INSTANCES_TABLE_NAME + "." + ClockContract.InstancesColumns.HOUR,
             ClockDatabaseHelper.INSTANCES_TABLE_NAME + "." + ClockContract.InstancesColumns.MINUTES,
             ClockDatabaseHelper.INSTANCES_TABLE_NAME + "." + ClockContract.InstancesColumns.LABEL,
-            ClockDatabaseHelper.INSTANCES_TABLE_NAME + "." + ClockContract.InstancesColumns.VIBRATE
+            ClockDatabaseHelper.INSTANCES_TABLE_NAME + "." + ClockContract.InstancesColumns.VIBRATE,
+            ClockDatabaseHelper.INSTANCES_TABLE_NAME + "." + ClockContract.InstancesColumns.RANDOM,
+            ClockDatabaseHelper.INSTANCES_TABLE_NAME + "." + ClockContract.InstancesColumns.SNOOZED
     };
 
     /**
@@ -97,18 +107,21 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
     private static final int LABEL_INDEX = 6;
     private static final int RINGTONE_INDEX = 7;
     private static final int DELETE_AFTER_USE_INDEX = 8;
-    private static final int INSTANCE_STATE_INDEX = 9;
-    public static final int INSTANCE_ID_INDEX = 10;
-    public static final int INSTANCE_YEAR_INDEX = 11;
-    public static final int INSTANCE_MONTH_INDEX = 12;
-    public static final int INSTANCE_DAY_INDEX = 13;
-    public static final int INSTANCE_HOUR_INDEX = 14;
-    public static final int INSTANCE_MINUTE_INDEX = 15;
-    public static final int INSTANCE_LABEL_INDEX = 16;
-    public static final int INSTANCE_VIBRATE_INDEX = 17;
+    private static final int RANDOM_INDEX = 9;
+    private static final int INSTANCE_STATE_INDEX = 10;
+    public static final int INSTANCE_ID_INDEX = 11;
+    public static final int INSTANCE_YEAR_INDEX = 12;
+    public static final int INSTANCE_MONTH_INDEX = 13;
+    public static final int INSTANCE_DAY_INDEX = 14;
+    public static final int INSTANCE_HOUR_INDEX = 15;
+    public static final int INSTANCE_MINUTE_INDEX = 16;
+    public static final int INSTANCE_LABEL_INDEX = 17;
+    public static final int INSTANCE_VIBRATE_INDEX = 18;
+    public static final int INSTANCE_RANDOM_INDEX = 19;
+    public static final int INSTANCE_SNOOZED_INDEX = 20;
 
-    private static final int COLUMN_COUNT = DELETE_AFTER_USE_INDEX + 1;
-    private static final int ALARM_JOIN_INSTANCE_COLUMN_COUNT = INSTANCE_VIBRATE_INDEX + 1;
+    private static final int COLUMN_COUNT = RANDOM_INDEX + 1;
+    private static final int ALARM_JOIN_INSTANCE_COLUMN_COUNT = INSTANCE_SNOOZED_INDEX + 1;
 
     public static ContentValues createContentValues(Alarm alarm) {
         ContentValues values = new ContentValues(COLUMN_COUNT);
@@ -123,14 +136,48 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
         values.put(VIBRATE, alarm.vibrate ? 1 : 0);
         values.put(LABEL, alarm.label);
         values.put(DELETE_AFTER_USE, alarm.deleteAfterUse);
-        if (alarm.alert == null) {
+
+        if (alarm.alerts == null || alarm.alerts.isEmpty()) {
             // We want to put null, so default alarm changes
             values.putNull(RINGTONE);
         } else {
-            values.put(RINGTONE, alarm.alert.toString());
+            values.put(RINGTONE, uriListToString(alarm.alerts));
         }
+        values.put(RANDOM, alarm.random ? 1 : 0);
 
         return values;
+    }
+
+    private static String uriListToString(List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) {
+            return null;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < uris.size(); i++) {
+            if (i > 0) {
+                sb.append(RINGTONE_SEPARATOR);
+            }
+            sb.append(uris.get(i).toString());
+        }
+        return sb.toString();
+    }
+
+    private static ArrayList<Uri> stringToUriList(String uriString) {
+        ArrayList<Uri> uris = new ArrayList<>();
+
+        if (uriString == null || uriString.isEmpty()) {
+            return uris;
+        }
+
+        String[] parts = uriString.split(RINGTONE_SEPARATOR);
+        for (String part : parts) {
+            if (!part.isEmpty()) {
+                uris.add(Uri.parse(part));
+            }
+        }
+
+        return uris;
     }
 
     public static Intent createIntent(Context context, Class<?> cls, long alarmId) {
@@ -281,8 +328,18 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
     public int minutes;
     public Weekdays daysOfWeek;
     public boolean vibrate;
+    public boolean random;
     public String label;
+
+    /**
+     * @deprecated Use {@link #alerts} instead. This field is kept for backward compatibility
+     * and always returns the first alert from the alerts list.
+     */
+    @Deprecated
     public Uri alert;
+
+    public ArrayList<Uri> alerts;
+
     public boolean deleteAfterUse;
     public int instanceState;
     public int instanceId;
@@ -297,9 +354,13 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
         this.hour = hour;
         this.minutes = minutes;
         this.vibrate = true;
+        this.random = false;
         this.daysOfWeek = Weekdays.NONE;
         this.label = "";
-        this.alert = DataModel.getDataModel().getDefaultAlarmRingtoneUri();
+        this.alerts = new ArrayList<>();
+        Uri defaultUri = DataModel.getDataModel().getDefaultAlarmRingtoneUri();
+        this.alerts.add(defaultUri);
+        this.alert = defaultUri;
         this.deleteAfterUse = false;
     }
 
@@ -312,6 +373,7 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
         vibrate = c.getInt(VIBRATE_INDEX) == 1;
         label = c.getString(LABEL_INDEX);
         deleteAfterUse = c.getInt(DELETE_AFTER_USE_INDEX) == 1;
+        random = c.getInt(RANDOM_INDEX) == 1;
 
         if (c.getColumnCount() == ALARM_JOIN_INSTANCE_COLUMN_COUNT) {
             instanceState = c.getInt(INSTANCE_STATE_INDEX);
@@ -321,9 +383,19 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
         if (c.isNull(RINGTONE_INDEX)) {
             // Should we be saving this with the current ringtone or leave it null
             // so it changes when user changes default ringtone?
-            alert = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            alerts = new ArrayList<>();
+            Uri defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            alerts.add(defaultUri);
+            alert = defaultUri;
         } else {
-            alert = Uri.parse(c.getString(RINGTONE_INDEX));
+            alerts = stringToUriList(c.getString(RINGTONE_INDEX));
+            if (alerts.isEmpty()) {
+                Uri defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+                alerts.add(defaultUri);
+                alert = defaultUri;
+            } else {
+                alert = alerts.get(0);
+            }
         }
     }
 
@@ -335,8 +407,11 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
         daysOfWeek = Weekdays.fromBits(p.readInt());
         vibrate = p.readInt() == 1;
         label = p.readString();
-        alert = p.readParcelable(null);
+        alerts = new ArrayList<>();
+        p.readTypedList(alerts, Uri.CREATOR);
+        alert = alerts.isEmpty() ? null : alerts.get(0);
         deleteAfterUse = p.readInt() == 1;
+        random = p.readInt() == 1;
     }
 
     /**
@@ -369,8 +444,9 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
         p.writeInt(daysOfWeek.getBits());
         p.writeInt(vibrate ? 1 : 0);
         p.writeString(label);
-        p.writeParcelable(alert, flags);
+        p.writeTypedList(alerts);
         p.writeInt(deleteAfterUse ? 1 : 0);
+        p.writeInt(random ? 1 : 0);
     }
 
     public int describeContents() {
@@ -381,8 +457,10 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
         Calendar nextInstanceTime = getNextAlarmTime(time);
         AlarmInstance result = new AlarmInstance(nextInstanceTime, id);
         result.mVibrate = vibrate;
+        result.mRandom= random;
         result.mLabel = label;
-        result.mRingtone = alert;
+        result.mRingtone = alerts.isEmpty() ? null : alerts.get(0);
+        result.mRingtones = new ArrayList<>(alerts);
         return result;
     }
 
@@ -455,12 +533,14 @@ public final class Alarm implements Parcelable, ClockContract.AlarmsColumns {
     public String toString() {
         return "Alarm{" +
                 "alert=" + alert +
+                ", alerts=" + alerts +
                 ", id=" + id +
                 ", enabled=" + enabled +
                 ", hour=" + hour +
                 ", minutes=" + minutes +
                 ", daysOfWeek=" + daysOfWeek +
                 ", vibrate=" + vibrate +
+                ", random=" + random +
                 ", label='" + label + '\'' +
                 ", deleteAfterUse=" + deleteAfterUse +
                 '}';

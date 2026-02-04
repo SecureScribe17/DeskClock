@@ -102,6 +102,14 @@ public final class AlarmTimeClickHandler {
         }
     }
 
+    public void setAlarmRandomEnabled(Alarm alarm, boolean newState) {
+        if (newState != alarm.random) {
+            alarm.random = newState;
+            Events.sendAlarmEvent(R.string.action_toggle_random, R.string.label_deskclock);
+            mAlarmUpdateHandler.asyncUpdateAlarm(alarm, false, true);
+        }
+    }
+
     public void setAlarmRepeatEnabled(Alarm alarm, boolean isEnabled) {
         final Calendar now = Calendar.getInstance();
         final Calendar oldNextAlarmTime = alarm.getNextAlarmTime(now);

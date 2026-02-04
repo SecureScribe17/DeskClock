@@ -65,6 +65,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
     public final LinearLayout repeatDays;
     private final CompoundButton[] dayButtons = new CompoundButton[7];
     public final CheckBox vibrate;
+    public final CheckBox random;
     public final TextView ringtone;
     public final TextView delete;
     private final View hairLine;
@@ -79,6 +80,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
         delete = (TextView) itemView.findViewById(R.id.delete);
         repeat = (CheckBox) itemView.findViewById(R.id.repeat_onoff);
         vibrate = (CheckBox) itemView.findViewById(R.id.vibrate_onoff);
+        random = (CheckBox) itemView.findViewById(R.id.random_onoff);
         ringtone = (TextView) itemView.findViewById(R.id.choose_ringtone);
         editLabel = (TextView) itemView.findViewById(R.id.edit_label);
         repeatDays = (LinearLayout) itemView.findViewById(R.id.repeat_days);
@@ -148,6 +150,14 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
                         ((CheckBox) v).isChecked());
             }
         });
+        // Random checkbox handler
+        random.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                getAlarmTimeClickHandler().setAlarmRandomEnabled(getItemHolder().item,
+                        ((CheckBox) v).isChecked());
+            }
+        });
         // Ringtone editor handler
         ringtone.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -198,6 +208,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
         bindEditLabel(context, alarm);
         bindDaysOfWeekButtons(alarm, context);
         bindVibrator(alarm);
+        bindRandom(alarm);
         bindRingtone(context, alarm);
         bindPreemptiveDismissButton(context, alarm, alarmInstance);
     }
@@ -253,6 +264,15 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
         }
     }
 
+    private void bindRandom(Alarm alarm) {
+        if(alarm.alerts.size() <= 1) {
+            random.setVisibility(View.INVISIBLE);
+        } else {
+            random.setVisibility(View.VISIBLE);
+            random.setChecked(alarm.random);
+        }
+    }
+
     private AlarmTimeClickHandler getAlarmTimeClickHandler() {
         return getItemHolder().getAlarmTimeClickHandler();
     }
@@ -278,6 +298,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
                 ObjectAnimator.ofFloat(repeatDays, TRANSLATION_Y, isExpansion ? 0f : -height),
                 ObjectAnimator.ofFloat(ringtone, TRANSLATION_Y, 0f),
                 ObjectAnimator.ofFloat(vibrate, TRANSLATION_Y, 0f),
+                ObjectAnimator.ofFloat(random, TRANSLATION_Y, 0f),
                 ObjectAnimator.ofFloat(editLabel, TRANSLATION_Y, 0f),
                 ObjectAnimator.ofFloat(preemptiveDismissButton, TRANSLATION_Y, 0f),
                 ObjectAnimator.ofFloat(hairLine, TRANSLATION_Y, 0f),
@@ -302,6 +323,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
         repeatDays.setTranslationY(repeatDaysTranslationY);
         ringtone.setTranslationY(translationY);
         vibrate.setTranslationY(translationY);
+        random.setTranslationY(translationY);
         editLabel.setTranslationY(translationY);
         preemptiveDismissButton.setTranslationY(translationY);
         hairLine.setTranslationY(translationY);
@@ -367,6 +389,8 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
                 .setDuration(shortDuration);
         final Animator vibrateAnimation = ObjectAnimator.ofFloat(vibrate, View.ALPHA, 0f)
                 .setDuration(shortDuration);
+        final Animator randomAnimation = ObjectAnimator.ofFloat(random, View.ALPHA, 0f)
+                .setDuration(shortDuration);
         final Animator ringtoneAnimation = ObjectAnimator.ofFloat(ringtone, View.ALPHA, 0f)
                 .setDuration(shortDuration);
         final Animator dismissAnimation = ObjectAnimator.ofFloat(preemptiveDismissButton,
@@ -392,6 +416,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
         editLabelAnimation.setStartDelay(startDelay);
         startDelay += delayIncrement;
         vibrateAnimation.setStartDelay(startDelay);
+        randomAnimation.setStartDelay(startDelay);
         ringtoneAnimation.setStartDelay(startDelay);
         startDelay += delayIncrement;
         if (daysVisible) {
@@ -402,7 +427,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
 
         final AnimatorSet animatorSet = new AnimatorSet();
         animatorSet.playTogether(backgroundAnimator, boundsAnimator, repeatAnimation,
-                repeatDaysAnimation, vibrateAnimation, ringtoneAnimation, editLabelAnimation,
+                repeatDaysAnimation, vibrateAnimation, randomAnimation, ringtoneAnimation, editLabelAnimation,
                 deleteAnimation, hairLineAnimation, dismissAnimation);
         return animatorSet;
     }
@@ -441,6 +466,8 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
                 View.ALPHA, 1f).setDuration(longDuration);
         final Animator vibrateAnimation = ObjectAnimator.ofFloat(vibrate, View.ALPHA, 1f)
                 .setDuration(longDuration);
+        final Animator randomAnimation = ObjectAnimator.ofFloat(random, View.ALPHA, 1f)
+                .setDuration(longDuration);
         final Animator editLabelAnimation = ObjectAnimator.ofFloat(editLabel, View.ALPHA, 1f)
                 .setDuration(longDuration);
         final Animator hairLineAnimation = ObjectAnimator.ofFloat(hairLine, View.ALPHA, 1f)
@@ -466,6 +493,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
         }
         ringtoneAnimation.setStartDelay(startDelay);
         vibrateAnimation.setStartDelay(startDelay);
+        randomAnimation.setStartDelay(startDelay);
         startDelay += delayIncrement;
         editLabelAnimation.setStartDelay(startDelay);
         startDelay += delayIncrement;
@@ -478,7 +506,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
 
         final AnimatorSet animatorSet = new AnimatorSet();
         animatorSet.playTogether(backgroundAnimator, repeatAnimation, boundsAnimator,
-                repeatDaysAnimation, vibrateAnimation, ringtoneAnimation, editLabelAnimation,
+                repeatDaysAnimation, vibrateAnimation, randomAnimation, ringtoneAnimation, editLabelAnimation,
                 deleteAnimation, hairLineAnimation, dismissAnimation, arrowAnimation);
         animatorSet.addListener(new AnimatorListenerAdapter() {
             @Override
@@ -506,6 +534,7 @@ public final class ExpandedAlarmViewHolder extends AlarmItemViewHolder {
         editLabel.setAlpha(alpha);
         repeatDays.setAlpha(alpha);
         vibrate.setAlpha(alpha);
+        random.setAlpha(alpha);
         ringtone.setAlpha(alpha);
         hairLine.setAlpha(alpha);
         delete.setAlpha(alpha);
